@@ -15,6 +15,7 @@ import { carEntities, type CarEntities, areaEntities, autoPlace, hiddenInHa, CLI
 import { furnitureSymbol } from "./furniture2d.ts";
 import { clipConvex, netRoomArea } from "../geometry/area.ts";
 import { areaText, formatImperial, lengthText, lengthUnit, parseLength, unitLabel, type LengthUnit } from "../units.ts";
+import { measureEdgeField, renderMeasureMarks, type MeasureHost } from "../calibre/measure/ui.ts";
 import { closeGaps, straightenEdges, suggestedThickness } from "../geometry/gaps.ts";
 import { clampIntoRoom, keepInRoom, NEIGHBOUR_SNAP, sharedEdge, snapToNeighbours, snapToWall } from "../geometry/snap.ts";
 import { cornerPoint, nearestOnPath, onWall, pipePath, type P3 } from "../geometry/runs.ts";
@@ -7285,6 +7286,7 @@ export class Fp3dEditor extends LitElement {
                   ${this.isAdmin && room.wall_thickness?.[i] != null ? html`<button class="fp3d-btn" title=${this.t("wall_thickness_reset")} @click=${() => setThick(i, null)}>↺</button>` : nothing}</span
                 >`
               : nothing}
+            ${part === undefined || part === 0 ? measureEdgeField(this.measureHost(), room, i) : nothing}
             ${part !== undefined && part > 0 && (room.wall_splits?.[i] ?? []).some((d) => Math.abs(d - starts[part]) < 1e-3)
               ? html`<span class="fp3d-wide fp3d-split-row"
                   >${this.len(this.t("wall_split_at"), starts[part], (v) => this.moveSplit(room, i, starts[part], v), 0.05, 0.1)}
@@ -11230,7 +11232,7 @@ export class Fp3dEditor extends LitElement {
         const pts = r.points.map((p) => this.toScreen(p).join(",")).join(" ");
         return svg`<polygon data-room=${r.id} class=${r.id === this._roomId ? "fp3d-room fp3d-room-sel" : "fp3d-room"} points=${pts} />`;
       })}</g>
-      ${this.renderEdgeHighlight()}
+      ${this.renderEdgeHighlight()} ${renderMeasureMarks(this.measureHost(floor))}
       <g pointer-events="none">${floor.rooms.map((r) => {
         const [cx, cy] = this.toScreen(labelPoint(r));
         // the selected room's name gets a handle to move it (idea: Banhammer1919)
@@ -11257,6 +11259,20 @@ export class Fp3dEditor extends LitElement {
     if (!r) return null;
     const [gx, gy] = this.labelGrip(r);
     return Math.hypot(local[0] - gx, local[1] - gy) <= 15 ? r : null;
+  }
+
+  /** Calibre fork: what the measured-lengths module needs from the editor. */
+  private measureHost(floor: Floor = this.floor!): MeasureHost {
+    return {
+      doc: this._doc,
+      floor,
+      lang: this.hass?.language,
+      unit: this.unit,
+      editable: this.isAdmin && !this._doc.settings.lock_plan,
+      fmt: (v) => this.m(v, 3),
+      toScreen: (p) => this.toScreen(p),
+      commit: (next) => this.setDoc(next),
+    };
   }
 
   /** The wall of the selected room whose row in the wall height list is hovered. */

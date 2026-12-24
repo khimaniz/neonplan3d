@@ -2,14 +2,13 @@
 //
 // Weighted linear least squares over the corner positions. Each wall piece gives two equations: its offset across
 // its current direction = 0 (keeps its direction, so right angles hold; firm), and its length along that direction =
-// its current length (light). Each measurement adds its corner-to-corner length (firm). One vertex is pinned during the
-// solve; afterwards each connected part is moved back so its corners on average stay where they were. Measurements
+// its current length (light). Each measurement adds its corner-to-corner length (firm). One vertex (the measured wall's start)
+// is held still. Measurements
 // that can't all be true show up as residuals (conflicts). Unlike our app, the first measurement never rescales the
 // floor: there are no traced floors of unknown scale here.
 
 import type { Vec2 } from "../../model.ts";
 import type { CornerGraph } from "./graph.ts";
-import { components } from "./graph.ts";
 
 export interface LengthGoal {
   u: number;
@@ -30,42 +29,41 @@ interface Row {
 export function solveGraph(g: CornerGraph, goals: readonly LengthGoal[], pinned?: number, opts: { stiff?: boolean } = {}): Vec2[] {
   const DIR = opts.stiff ? HARD * 30 : HARD * 10;
   const V = g.verts;
-  const rows: Row[] = [];
-  const along = (u: number, v: number, w: number, t: number) => {
-    const a = V[u];
-    const b = V[v];
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (len < 1e-9) return null;
-    const dx = (b[0] - a[0]) / len;
-    const dz = (b[1] - a[1]) / len;
-    const iu = 2 * u;
-    const iv = 2 * v;
-    rows.push({ w, t: t < 0 ? len : t, c: [[iv, dx], [iv + 1, dz], [iu, -dx], [iu + 1, -dz]] });
-    return { dx, dz, iu, iv };
+  if (!V.length) return [];
+  const pin = pinned !== undefined && pinned < V.length ? pinned : (goals[0]?.u ?? 0);
+  // directions always from the plan as it was; estimated lengths from `soft` (the previous pass)
+  const build = (soft: readonly number[]): Row[] => {
+    const rows: Row[] = [];
+    const along = (u: number, v: number, w: number, t: number) => {
+      const a = V[u];
+      const b = V[v];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 1e-9) return null;
+      const dx = (b[0] - a[0]) / len;
+      const dz = (b[1] - a[1]) / len;
+      const iu = 2 * u;
+      const iv = 2 * v;
+      rows.push({ w, t, c: [[iv, dx], [iv + 1, dz], [iu, -dx], [iu + 1, -dz]] });
+      return { dx, dz, iu, iv };
+    };
+    for (const p of g.pieces) {
+      const d = along(p.u, p.v, SOFT, Math.hypot(soft[2 * p.v] - soft[2 * p.u], soft[2 * p.v + 1] - soft[2 * p.u + 1]));
+      if (d) rows.push({ w: DIR, t: 0, c: [[d.iv, -d.dz], [d.iv + 1, d.dx], [d.iu, d.dz], [d.iu + 1, -d.dx]] });
+    }
+    for (const goal of goals) along(goal.u, goal.v, HARD, goal.target);
+    rows.push({ w: HARD, t: V[pin][0], c: [[2 * pin, 1]] }, { w: HARD, t: V[pin][1], c: [[2 * pin + 1, 1]] });
+    return rows;
   };
-  for (const p of g.pieces) {
-    const d = along(p.u, p.v, SOFT, -1);
-    if (d) rows.push({ w: DIR, t: 0, c: [[d.iv, -d.dz], [d.iv + 1, d.dx], [d.iu, d.dz], [d.iu + 1, -d.dx]] });
-  }
-  for (const goal of goals) along(goal.u, goal.v, HARD, goal.target);
-  const pin = pinned !== undefined && pinned < V.length ? pinned : goals[0]?.u ?? 0;
-  if (V.length) rows.push({ w: HARD, t: V[pin][0], c: [[2 * pin, 1]] }, { w: HARD, t: V[pin][1], c: [[2 * pin + 1, 1]] });
-
-  const x = cgls(rows, V.flatMap((v) => [v[0], v[1]]));
-  // re-centre each connected part on where its corners were, so the plan doesn't drift off its background picture
-  const comp = components(g);
-  const shift = new Map<number, { x: number; z: number; n: number }>();
-  V.forEach((v, i) => {
-    const s = shift.get(comp[i]) ?? { x: 0, z: 0, n: 0 };
-    s.x += x[2 * i] - v[0];
-    s.z += x[2 * i + 1] - v[1];
-    s.n++;
-    shift.set(comp[i], s);
-  });
-  return V.map((_, i) => {
-    const s = shift.get(comp[i])!;
-    return [x[2 * i] - s.x / s.n, x[2 * i + 1] - s.z / s.n];
-  });
+  const x0 = V.flatMap((v) => [v[0], v[1]]);
+  // the light rows pull measured walls a little short of their length; a second pass that asks the estimated walls
+  // for the lengths they took in the first one leaves (almost) no pull, so a typed 6.5 m comes out as 6.5 m
+  let x = cgls(build(x0), x0);
+  x = cgls(build(x), x);
+  // our app re-centred the floor here (traces of unknown placement); NeonPlan plans are drawn on a grid, so the pinned
+  // corner stays where it is and the rest moves around it. Parts of the floor not joined to it don't move at all.
+  // Rounded to a tenth of a millimetre, so stored corners stay readable.
+  const r = (v: number) => Math.round(v * 1e4) / 1e4 + 0; // + 0: no -0 in the stored plan
+  return V.map((_, i) => [r(x[2 * i]), r(x[2 * i + 1])]);
 }
 
 /** Conjugate gradient on the normal equations, starting from x0. Exact for small consistent systems. */

@@ -88,11 +88,3 @@ export function buildGraph(rooms: readonly Room[], free: readonly FreeWall[] = [
   for (const [a, b] of freeEnds) splitAdd(a, b);
   return { verts, refs, roomVert, pieces };
 }
-
-/** Connected parts of the graph: component[vertex] = a number shared by all vertices joined by pieces. */
-export function components(g: CornerGraph): number[] {
-  const parent = g.verts.map((_, i) => i);
-  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-  for (const p of g.pieces) parent[find(p.u)] = find(p.v);
-  return g.verts.map((_, i) => find(i));
-}

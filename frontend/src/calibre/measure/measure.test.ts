@@ -235,3 +235,12 @@ test("apply: free walls touching a room follow it", () => {
   close(w.a[0], b.floors[0].rooms[0].points[1][0]);
   close(Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]), 2, 0.01);
 });
+
+test("apply: the measured wall's start corner stays put, parts not joined to it don't move", () => {
+  const f = floorOf([rect("A", 0, 0, 4, 3), rect("Shed", 10, 0, 12, 2)]);
+  const b = measureEdge(building(f), "f", "A", 0, 4.75, "centre").building;
+  const [ra, shed] = b.floors[0].rooms;
+  assert.deepEqual(ra.points[0], [0, 0]);
+  assert.deepEqual(ra.points[1], [4.75, 0]);
+  assert.deepEqual(shed.points, f.rooms[1].points);
+});
