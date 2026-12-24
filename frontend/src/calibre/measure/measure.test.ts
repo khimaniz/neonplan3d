@@ -4,6 +4,7 @@ import type { Building, Floor, Room, Vec2 } from "../../model.ts";
 import { DEFAULT_SETTINGS } from "../../model.ts";
 import { clearEdge, floorConflicts, measureEdge, refitFloor } from "./apply.ts";
 import { buildGraph } from "./graph.ts";
+import { dragCorner, linkedCorners, moveRoomMeasures, settleCorner } from "./linked.ts";
 import { clearEdgeMeasure, findSpan, measureOfEdge, MOD_ID, readMeasures, setEdgeMeasure, writeMeasures } from "./store.ts";
 import { faceMap, insideLength } from "./targets.ts";
 
@@ -243,4 +244,60 @@ test("apply: the measured wall's start corner stays put, parts not joined to it 
   assert.deepEqual(ra.points[0], [0, 0]);
   assert.deepEqual(ra.points[1], [4.75, 0]);
   assert.deepEqual(shed.points, f.rooms[1].points);
+});
+
+// ---------------------------------------------------------------- linked corners
+
+test("linked: dragging a shared corner moves the neighbour's corner and free-wall ends with it", () => {
+  const f = twoRooms();
+  f.walls = [{ id: "w", a: [4, 3], b: [4, 5], thickness: 0.12 } as never];
+  assert.deepEqual(linkedCorners(f, "A", 2), [{ kind: "room", roomId: "B", index: 3 }, { kind: "wall", wallId: "w", end: "a" }]);
+  dragCorner(f, "A", 2, [4.5, 3.2]);
+  assert.deepEqual(f.rooms[0].points[2], [4.5, 3.2]);
+  assert.deepEqual(f.rooms[1].points[3], [4.5, 3.2]);
+  assert.deepEqual(f.walls![0].a, [4.5, 3.2]);
+  // corners not on it stay
+  assert.deepEqual(f.rooms[1].points[2], [8, 3]);
+});
+
+test("linked: measurements on a dragged corner follow it", () => {
+  const f = twoRooms();
+  setEdgeMeasure(f.rooms[1], 3, 3.5, "centre"); // B's left wall, from [4,3] to [4,0]
+  dragCorner(f, "A", 2, [4, 3.4]);
+  assert.deepEqual(readMeasures(f.rooms[1])[0].a, [4, 3.4]);
+  assert.ok(measureOfEdge(f.rooms[1], 3));
+});
+
+test("linked: after the drag a measured wall gets its length back, its other end holds still", () => {
+  const f = twoRooms();
+  setEdgeMeasure(f.rooms[0], 1, 3, "centre"); // A's right wall [4,0] → [4,3]
+  dragCorner(f, "A", 2, [4, 3.6]);
+  const out = settleCorner(building(f), "f", "A", 2)!;
+  assert.ok(out);
+  assert.deepEqual(out.conflicts, []);
+  const [a, b] = out.building.floors[0].rooms;
+  // dragged straight along the measured wall: the corner goes back to where the length puts it
+  assert.deepEqual(a.points[1], [4, 0]);
+  close(a.points[2][0], 4);
+  close(a.points[2][1], 3);
+  close(edgeLen(a, 1), 3);
+  // the shared wall stays shared
+  assert.deepEqual(b.points[0], a.points[1]);
+  assert.deepEqual(b.points[3], a.points[2]);
+});
+
+test("linked: a drag away from measured walls needs no refit", () => {
+  const f = twoRooms();
+  setEdgeMeasure(f.rooms[0], 3, 3, "centre"); // A's left wall
+  dragCorner(f, "B", 2, [8.5, 3]);
+  assert.equal(settleCorner(building(f), "f", "B", 2), null);
+});
+
+test("linked: a moved room keeps its measurements", () => {
+  const r = rect("A", 0, 0, 4, 3);
+  setEdgeMeasure(r, 0, 4, "centre");
+  r.points = r.points.map(([x, z]) => [x + 1.5, z - 0.25] as Vec2);
+  moveRoomMeasures(r, [1.5, -0.25]);
+  assert.deepEqual(readMeasures(r)[0].a, [1.5, -0.25]);
+  assert.equal(measureOfEdge(r, 0)?.m.length, 4);
 });

@@ -1,7 +1,7 @@
 // Calibre fork: browser check of measured wall lengths on the preview (no Home Assistant).
 // Serve the repo root (python3 -m http.server 8765) and run:
 //   PLAYWRIGHT=/path/to/node_modules/playwright/index.mjs node calibre/e2e/measure.mjs [outdir]
-// Opens the editor, selects a room, types a wall length, checks the outline, the lock mark and undo.
+// Opens the editor, selects a room, types a wall length, checks the outline, the lock mark, a corner drag and undo.
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 
@@ -77,6 +77,41 @@ await page.screenshot({ path: `${out}/measure-plan.png`, clip: { x: svgBox[0], y
 await handle.evaluate((el) => el.closest(".fp3d-edge-box").scrollIntoView());
 await page.screenshot({ path: `${out}/measure-form.png` });
 
+// drag the measured wall's end corner down: the neighbour's corner goes along, the wall keeps its length
+const corner = await page.evaluateHandle(`${editor()}.renderRoot.querySelector('[data-vertex="1"]')`);
+await corner.scrollIntoViewIfNeeded();
+const cb = await corner.boundingBox();
+const at = [cb.x + cb.width / 2, cb.y + cb.height / 2];
+const sharedBefore = await page.evaluate(`(() => {
+  const e = ${editor()};
+  const f = e._doc.floors.find((x) => x.id === e._floorId);
+  const p = f.rooms.find((x) => x.id === "${picked.room}").points[1];
+  return f.rooms.filter((r) => r.id !== "${picked.room}" && r.points.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.005)).map((r) => r.id);
+})()`);
+await page.mouse.move(at[0], at[1]);
+await page.mouse.down();
+for (let i = 1; i <= 8; i++) await page.mouse.move(at[0] + i * 3, at[1] + i * 6);
+await page.mouse.up();
+await page.waitForTimeout(600);
+const dragged = await page.evaluate(`(() => {
+  const e = ${editor()};
+  const f = e._doc.floors.find((x) => x.id === e._floorId);
+  const r = f.rooms.find((x) => x.id === "${picked.room}");
+  const p = r.points[1];
+  return { points: r.points, mods: r.mods?.["calibre.measure"],
+    linked: f.rooms.filter((o) => o.id !== r.id && o.points.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.005)).map((o) => o.id),
+    state: e.renderRoot.querySelector('[data-calibre-measure="${picked.room}:0"]').dataset.state };
+})()`);
+console.log("after corner drag", JSON.stringify(dragged), "shared with", JSON.stringify(sharedBefore));
+assert.notDeepEqual(dragged.points[1], after.points[1], "corner moved");
+// the far end of the measured wall holds still; "measured" (not "conflict") means the typed length still holds
+assert.deepEqual(dragged.points[0], after.points[0], "far end held");
+assert.equal(dragged.state, "measured");
+for (const id of sharedBefore) assert.ok(dragged.linked.includes(id), `${id} kept the shared corner`);
+await page.screenshot({ path: `${out}/measure-drag.png`, clip: { x: svgBox[0], y: svgBox[1], width: svgBox[2], height: svgBox[3] } });
+await page.evaluate(`${editor()}.undo()`);
+await page.waitForTimeout(300);
+
 // undo brings the old outline and no measurement back
 await page.evaluate(`${editor()}.undo()`);
 await page.waitForTimeout(500);
@@ -88,5 +123,5 @@ const undone = await page.evaluate(`(() => {
 assert.deepEqual(undone.points, picked.points);
 assert.equal(undone.mods, null);
 assert.deepEqual(errors, []);
-console.log("ok: measured, lock mark shown, undo restores; screenshots in", out);
+console.log("ok: measured, lock mark shown, corner drag keeps the length and the neighbours, undo restores; screenshots in", out);
 await browser.close();

@@ -16,6 +16,7 @@ import { furnitureSymbol } from "./furniture2d.ts";
 import { clipConvex, netRoomArea } from "../geometry/area.ts";
 import { areaText, formatImperial, lengthText, lengthUnit, parseLength, unitLabel, type LengthUnit } from "../units.ts";
 import { measureEdgeField, renderMeasureMarks, type MeasureHost } from "../calibre/measure/ui.ts";
+import { dragCorner, moveRoomMeasures, settleCorner } from "../calibre/measure/linked.ts";
 import { closeGaps, straightenEdges, suggestedThickness } from "../geometry/gaps.ts";
 import { clampIntoRoom, keepInRoom, NEIGHBOUR_SNAP, sharedEdge, snapToNeighbours, snapToWall } from "../geometry/snap.ts";
 import { cornerPoint, nearestOnPath, onWall, pipePath, type P3 } from "../geometry/runs.ts";
@@ -2387,7 +2388,8 @@ export class Fp3dEditor extends LitElement {
         drag.moved = true;
         this.change(
           (_, floor) => {
-            floor.rooms.find((r) => r.id === drag.roomId)!.points[drag.index] = p;
+            // Calibre: rooms and free walls on the same corner go along, measurements follow
+            dragCorner(floor, drag.roomId, drag.index, p);
           },
           drag.base,
           false,
@@ -2407,6 +2409,7 @@ export class Fp3dEditor extends LitElement {
           (_, floor) => {
             const r = floor.rooms.find((x) => x.id === drag.roomId)!;
             r.points = room.points.map(([x, z]) => [round(x + delta[0]), round(z + delta[1])]);
+            moveRoomMeasures(r, delta);
             floor.placements = baseFloor.placements.map((pl) =>
               inside.has(pl.entity_id) ? { ...pl, x: round(pl.x + delta[0]), z: round(pl.z + delta[1]) } : pl,
             );
@@ -2989,6 +2992,11 @@ export class Fp3dEditor extends LitElement {
       case "room":
         // the drag already changed the document without history; record the state before the drag
         if (drag.moved) this.pushHistory(drag.base);
+        // Calibre: a dragged corner of a measured wall gets its length back (same undo step)
+        if (drag.moved && drag.kind === "vertex") {
+          const settled = settleCorner(this._doc, this._floorId, drag.roomId, drag.index);
+          if (settled) this.setDoc(settled.building, null);
+        }
         this._guides = {};
         break;
       default:
