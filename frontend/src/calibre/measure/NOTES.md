@@ -24,10 +24,13 @@ neonplan-fork-start of /root/floorplan).
   Selects a room, types a length, checks outline, mod data, lock mark, a corner drag (neighbours stay joined, length
   kept) and undo. Passes.
 
+Phone width (Pixel 7) checked: the field sits like upstream's fields; on a split wall it shows on part 1 only.
+
 ## Next
-1. Optional hook 4: lengths typed while drawing (the Build › measure tool) become measured.
-2. Phone width check of the wall-row field.
-3. Fixture of our house via the fixed converter (kitchen + dining 6.03 × 2.893 m); try in a test HA plan
+1. Hook 4 (lengths typed in Build › "draw by measure" become measured) is left open on purpose: upstream's tip says those
+   are usually inside lengths followed by "Close gaps", which moves the walls. Stored as measured, "Close gaps" would
+   then show them as conflicts or the plan would shift. Needs a decision: skip, or store them only after "Close gaps".
+2. Fixture of our house via the fixed converter (kitchen + dining 6.03 × 2.893 m); try in a test HA plan
    (needs Nadim's OK; never the live one).
 
 Behaviour to know: a dragged corner of a measured wall can't change that wall's length (it settles back at the measured
